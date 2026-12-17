@@ -1164,85 +1164,197 @@ async function deleteOffer(req, res) {
 }
 
 
+
 /* =====================================================
-   DELETE ONE OFFER IMAGE
+   DELETE OFFER + CLOUDINARY IMAGES
 ===================================================== */
 
-async function deleteOfferImage(req, res) {
+async function deleteOffer(req, res) {
+
+    const client = await pool.connect();
+
     try {
-        const { id, imageId } = req.params;
 
-        const result = await pool.query(
-            `
-            SELECT id, cloudinary_public_id, resource_type, is_main
-            FROM offer_images
-            WHERE id = $1 AND offer_id = $2
-            `,
-            [imageId, id]
-        );
+        const { id } = req.params;
+        const { password } = req.body;
 
-        if (!result.rows.length) {
-            return res.status(404).json({
+        if (!password) {
+            return res.status(400).json({
                 success: false,
-                message: "Image introuvable."
+                message: "Mot de passe administrateur requis."
             });
         }
 
-        const image = result.rows[0];
-
-        // Supprimer de PostgreSQL
-        await pool.query(
-            `DELETE FROM offer_images WHERE id = $1`,
-            [imageId]
+        // 1. Vérifier l'administrateur
+        const adminResult = await client.query(
+            `
+            SELECT id, password_hash
+            FROM admin_users
+            WHERE id = $1
+            LIMIT 1
+            `,
+            [req.admin.id]
         );
 
-        // Supprimer de Cloudinary
-        try {
-            await cloudinary.uploader.destroy(
-                image.cloudinary_public_id,
-                {
-                    resource_type: image.resource_type || "image"
-                }
-            );
-        } catch (cloudError) {
-            console.error(
-                "Cloudinary image deletion error:",
-                cloudError
-            );
+        if (!adminResult.rows.length) {
+            return res.status(401).json({
+                success: false,
+                message: "Administrateur introuvable."
+            });
         }
 
-        // Choisir une nouvelle image principale si nécessaire
-        if (image.is_main) {
-            await pool.query(
-                `
-                UPDATE offer_images
-                SET is_main = TRUE
-                WHERE id = (
-                    SELECT id
-                    FROM offer_images
-                    WHERE offer_id = $1
-                    ORDER BY sort_order ASC, id ASC
-                    LIMIT 1
+        const admin = adminResult.rows[0];
+
+        const passwordValid = await bcrypt.compare(
+            password,
+            admin.password_hash
+        );
+
+        if (!passwordValid) {
+            return res.status(401).json({
+                success: false,
+                message: "Mot de passe administrateur incorrect."
+            });
+        }
+
+        // 2. Démarrer la transaction
+        await client.query("BEGIN");
+
+        // Vérifier et verrouiller l'offre
+        const offerResult = await client.query(
+            `
+            SELECT id
+            FROM offers
+            WHERE id = $1
+            FOR UPDATE
+            `,
+            [id]
+        );
+
+        if (!offerResult.rows.length) {
+
+            await client.query("ROLLBACK");
+
+            return res.status(404).json({
+                success: false,
+                message: "Offre introuvable."
+            });
+        }
+
+        // 3. Récupérer les références Cloudinary
+        const imagesResult = await client.query(
+            `
+            SELECT
+                cloudinary_public_id,
+                resource_type
+            FROM offer_images
+            WHERE offer_id = $1
+            `,
+            [id]
+        );
+
+        const images = imagesResult.rows.filter(
+            image => image.cloudinary_public_id
+        );
+
+        // 4. Supprimer les images de PostgreSQL
+        await client.query(
+            `
+            DELETE FROM offer_images
+            WHERE offer_id = $1
+            `,
+            [id]
+        );
+
+        // 5. Supprimer l'offre
+        await client.query(
+            `
+            DELETE FROM offers
+            WHERE id = $1
+            `,
+            [id]
+        );
+
+        // 6. Valider la suppression PostgreSQL
+        await client.query("COMMIT");
+
+        // 7. Supprimer les fichiers de Cloudinary
+        const cleanupResults = await Promise.allSettled(
+
+            images.map(image =>
+
+                cloudinary.uploader.destroy(
+                    image.cloudinary_public_id,
+                    {
+                        resource_type: image.resource_type || "image",
+                        invalidate: true
+                    }
                 )
-                `,
-                [id]
-            );
-        }
 
-        return res.json({
-            success: true,
-            message: "Image supprimée avec succès."
+            )
+
+        );
+
+        const failedDeletions = [];
+
+        cleanupResults.forEach((result, index) => {
+
+            if (result.status === "rejected") {
+
+                failedDeletions.push({
+                    public_id: images[index].cloudinary_public_id,
+                    error: result.reason?.message || "Cloudinary deletion failed"
+                });
+
+                console.error(
+                    "Cloudinary deletion error:",
+                    images[index].cloudinary_public_id,
+                    result.reason
+                );
+
+            }
+
         });
 
-    } catch (error) {
-        console.error("DELETE OFFER IMAGE ERROR:", error);
+        // 8. Réponse
+        return res.json({
+            success: true,
+            message: "Offre supprimée avec succès.",
+            cloudinary: {
+                attempted: images.length,
+                deleted: images.length - failedDeletions.length,
+                failed: failedDeletions.length
+            }
+        });
+
+    }
+
+    catch (error) {
+
+        try {
+            await client.query("ROLLBACK");
+        } catch (_) {}
+
+        console.error(
+            "DELETE OFFER ERROR:",
+            error
+        );
 
         return res.status(500).json({
             success: false,
-            message: "Erreur lors de la suppression de l'image."
+            message: "Erreur lors de la suppression de l'offre."
         });
+
     }
+
+    finally {
+
+        client.release();
+
+    }
+
 }
+
 
 
 module.exports = {
