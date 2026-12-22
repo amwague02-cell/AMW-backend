@@ -12,6 +12,65 @@ function generateReference(id) {
 
 }
 
+function parseCategories(categories, category) {
+
+    let result = [];
+
+    try {
+
+        if (categories) {
+            result = JSON.parse(categories);
+        } else if (category) {
+            result = [category];
+        }
+
+    } catch (error) {
+
+        throw new Error("Format des catégories invalide.");
+
+    }
+
+    if (!Array.isArray(result)) {
+        throw new Error("Liste des catégories invalide.");
+    }
+
+    result = [
+        ...new Set(
+            result
+                .filter(item => typeof item === "string")
+                .map(item => item.trim())
+                .filter(Boolean)
+        )
+    ];
+
+    if (result.length === 0) {
+        throw new Error("Au moins une catégorie est obligatoire.");
+    }
+
+    return result;
+}
+
+
+async function saveOfferCategories(client, offerId, categories) {
+
+    for (const category of categories) {
+
+        await client.query(
+            `
+            INSERT INTO offer_categories (
+                offer_id,
+                category
+            )
+            VALUES ($1, $2)
+            ON CONFLICT (offer_id, category) DO NOTHING
+            `,
+            [offerId, category]
+        );
+
+    }
+
+}
+
 
 function uploadToCloudinary(file) {
 
@@ -53,20 +112,33 @@ async function createOffer(req, res) {
     try {
 
         const {
-            productName,
-            category,
-            description,
-            oldPrice,
-            discount,
-            newPrice,
-            wholesalePrice,
-            quantity,
-            status
-        } = req.body;
+    productName,
+    category,
+    categories,
+    description,
+    oldPrice,
+    discount,
+    newPrice,
+    wholesalePrice,
+    quantity,
+    status
+} = req.body;
+
+let selectedCategories;
+
+try {
+    selectedCategories = parseCategories(categories, category);
+} catch (error) {
+    return res.status(400).json({
+        success: false,
+        message: error.message
+    });
+}
+
+const primaryCategory = selectedCategories[0];
 
 
         if (!productName ||
-            !category ||
             !description ||
             !newPrice) {
 
@@ -133,7 +205,7 @@ async function createOffer(req, res) {
 
             [
                 productName,
-                category,
+                primaryCategory,
                 description,
                 oldPrice || null,
                 discount || null,
@@ -149,6 +221,11 @@ async function createOffer(req, res) {
         const offerId =
             offerResult.rows[0].id;
 
+        await saveOfferCategories(
+            client,
+            offerId,
+            selectedCategories
+        );
 
         /*
          * 2. Générer Reference
@@ -248,7 +325,8 @@ async function createOffer(req, res) {
 
                 productName,
 
-                category,
+                category: primaryCategory,
+                categories: selectedCategories,
 
                 quantity,
 
@@ -301,19 +379,33 @@ async function createAIOffer(req, res) {
     try {
 
         const {
-            productName,
-            category,
-            description,
-            oldPrice,
-            discount,
-            newPrice,
-            wholesalePrice,
-            quantity,
-            status,
-            aiImages
-        } = req.body;
+    productName,
+    category,
+    categories,
+    description,
+    oldPrice,
+    discount,
+    newPrice,
+    wholesalePrice,
+    quantity,
+    status,
+    aiImages
+} = req.body;
 
-        if (!productName || !category || !description || !newPrice || Number(newPrice) <= 0) {
+let selectedCategories;
+
+try {
+    selectedCategories = parseCategories(categories, category);
+} catch (error) {
+    return res.status(400).json({
+        success: false,
+        message: error.message
+    });
+}
+
+const primaryCategory = selectedCategories[0];
+
+        if (!productName || !description || !newPrice || Number(newPrice) <= 0) {
             return res.status(400).json({
                 success: false,
                 message: "Informations obligatoires manquantes."
@@ -426,6 +518,13 @@ async function createAIOffer(req, res) {
         );
 
         const offerId = offerResult.rows[0].id;
+
+        await saveOfferCategories(
+            client,
+            offerId,
+            selectedCategories
+        );
+
         const reference = generateReference(offerId);
 
         // 2. Générer la référence
@@ -507,7 +606,8 @@ async function createAIOffer(req, res) {
                 id: offerId,
                 reference,
                 productName,
-                category,
+                category: primaryCategory,
+                categories: selectedCategories,
                 quantity,
                 status: status || "active"
             }
@@ -567,7 +667,15 @@ async function getOffers(req, res) {
 
         if (category && category !== "all") {
             params.push(category);
-            conditions.push(`o.category = $${params.length}`);
+
+            conditions.push(`
+                EXISTS (
+                    SELECT 1
+                    FROM offer_categories oc
+                    WHERE oc.offer_id = o.id
+                    AND oc.category = $${params.length}
+                )
+            `);
         }
 
         if (search) {
@@ -577,7 +685,12 @@ async function getOffers(req, res) {
             conditions.push(`
                 (
                     o.product_name ILIKE $${index}
-                    OR o.category ILIKE $${index}
+                    OR EXISTS (
+                        SELECT 1
+                        FROM offer_categories oc
+                        WHERE oc.offer_id = o.id
+                        AND oc.category ILIKE $${index}
+                    )
                     OR o.description ILIKE $${index}
                 )
             `);
@@ -613,6 +726,24 @@ async function getOffers(req, res) {
                 o.quantity,
                 o.status,
                 o.created_at,
+
+                COALESCE(
+                    (
+                        SELECT json_agg(oc.category ORDER BY oc.category)
+                        FROM offer_categories oc
+                        WHERE oc.offer_id = o.id
+                    ),
+                    '[]'::json
+                ) AS categories,
+
+                COALESCE(
+                    (
+                        SELECT json_agg(oc.category ORDER BY oc.category)
+                        FROM offer_categories oc
+                        WHERE oc.offer_id = o.id
+                    ),
+                    '[]'::json
+                ) AS categories,
 
                 COALESCE(
                     json_agg(
@@ -762,52 +893,30 @@ async function getCategories(req, res) {
 
     try {
 
-        const result =
-            await pool.query(`
+        const result = await pool.query(`
+            SELECT DISTINCT category
+            FROM offer_categories
+            WHERE category IS NOT NULL
+              AND TRIM(category) <> ''
+            ORDER BY category ASC
+        `);
 
-                SELECT DISTINCT
-                    category
+        const categories = result.rows.map(
+            row => row.category
+        );
 
-                FROM offers
-
-                WHERE category IS NOT NULL
-                  AND TRIM(category) <> ''
-
-                ORDER BY category ASC
-
-            `);
-
-
-        const categories =
-            result.rows.map(
-                row => row.category
-            );
-
-
-        res.json({
-
+        return res.json({
             success: true,
-
             categories
-
         });
-
 
     } catch (error) {
 
-        console.error(
-            "❌ Get categories error:",
-            error
-        );
+        console.error("Get categories error:", error);
 
-
-        res.status(500).json({
-
+        return res.status(500).json({
             success: false,
-
-            message:
-                "Erreur lors du chargement des catégories."
-
+            message: "Erreur lors du chargement des catégories."
         });
 
     }
@@ -828,20 +937,34 @@ async function updateOffer(req, res) {
         const { id } = req.params;
 
         const {
-            product_name,
-            category,
-            description,
-            old_price,
-            discount,
-            new_price,
-            wholesale_price,
-            quantity,
-            status
-        } = req.body;
+    product_name,
+    category,
+    categories,
+    description,
+    old_price,
+    discount,
+    new_price,
+    wholesale_price,
+    quantity,
+    status
+} = req.body;
+
+let selectedCategories;
+
+try {
+    selectedCategories = parseCategories(categories, category);
+} catch (error) {
+    return res.status(400).json({
+        success: false,
+        message: error.message
+    });
+}
+
+const primaryCategory = selectedCategories[0];
 
         if (
             !product_name?.trim() ||
-            !category?.trim() ||
+            !primaryCategory ||
             new_price === undefined ||
             !Number.isFinite(Number(new_price)) ||
             Number(new_price) <= 0
@@ -910,7 +1033,7 @@ async function updateOffer(req, res) {
             `,
             [
                 product_name.trim(),
-                category.trim(),
+                primaryCategory,
                 description || "",
                 old_price || null,
                 discount || 0,
@@ -921,6 +1044,20 @@ async function updateOffer(req, res) {
                 id
             ]
         );
+
+        await client.query(
+    `
+    DELETE FROM offer_categories
+    WHERE offer_id = $1
+    `,
+    [id]
+);
+
+await saveOfferCategories(
+    client,
+    id,
+    selectedCategories
+);
 
         // رفع الصور الجديدة وحفظها
         let nextOrder = imageCount.rows[0].total;
@@ -987,183 +1124,6 @@ async function updateOffer(req, res) {
         client.release();
     }
 }
-
-
-/* =====================================================
-   DELETE OFFER
-===================================================== */
-
-async function deleteOffer(req, res) {
-
-    const client = await pool.connect();
-
-    try {
-
-        const { id } = req.params;
-
-        const { password } =
-            req.body;
-
-
-        if (!password) {
-
-            return res.status(400).json({
-                success: false,
-                message:
-                    "Mot de passe administrateur requis."
-            });
-
-        }
-
-
-        /* -------------------------------------------------
-           Vérifier l'administrateur connecté
-        ------------------------------------------------- */
-
-        const adminResult =
-            await client.query(
-                `
-                SELECT
-                    id,
-                    password_hash
-                FROM admin_users
-                WHERE id = $1
-                LIMIT 1
-                `,
-                [req.admin.id]
-            );
-
-
-        if (adminResult.rows.length === 0) {
-
-            return res.status(401).json({
-                success: false,
-                message:
-                    "Administrateur introuvable."
-            });
-
-        }
-
-
-        const admin =
-            adminResult.rows[0];
-
-
-        const passwordValid =
-            await bcrypt.compare(
-                password,
-                admin.password_hash
-            );
-
-
-        if (!passwordValid) {
-
-            return res.status(401).json({
-                success: false,
-                message:
-                    "Mot de passe administrateur incorrect."
-            });
-
-        }
-
-
-        /* -------------------------------------------------
-           Vérifier l'offre
-        ------------------------------------------------- */
-
-        const offerResult =
-            await client.query(
-                `
-                SELECT id
-                FROM offers
-                WHERE id = $1
-                `,
-                [id]
-            );
-
-
-        if (offerResult.rows.length === 0) {
-
-            return res.status(404).json({
-                success: false,
-                message:
-                    "Offre introuvable."
-            });
-
-        }
-
-
-        await client.query("BEGIN");
-
-
-        /* -------------------------------------------------
-           Supprimer les images
-        ------------------------------------------------- */
-
-        await client.query(
-            `
-            DELETE FROM offer_images
-            WHERE offer_id = $1
-            `,
-            [id]
-        );
-
-
-        /* -------------------------------------------------
-           Supprimer l'offre
-        ------------------------------------------------- */
-
-        await client.query(
-            `
-            DELETE FROM offers
-            WHERE id = $1
-            `,
-            [id]
-        );
-
-
-        await client.query("COMMIT");
-
-
-        return res.json({
-            success: true,
-            message:
-                "Offre supprimée avec succès."
-        });
-
-    }
-
-    catch (error) {
-
-        try {
-            await client.query("ROLLBACK");
-        }
-        catch (_) {}
-
-
-        console.error(
-            "❌ Delete offer error:",
-            error
-        );
-
-
-        return res.status(500).json({
-            success: false,
-            message:
-                "Erreur lors de la suppression de l'offre."
-        });
-
-    }
-
-    finally {
-
-        client.release();
-
-    }
-
-}
-
-
 
 /* =====================================================
    DELETE OFFER + CLOUDINARY IMAGES
@@ -1348,6 +1308,173 @@ async function deleteOffer(req, res) {
     }
 
     finally {
+
+        client.release();
+
+    }
+
+}
+
+
+
+/* =====================================================
+   DELETE SINGLE OFFER IMAGE
+   ADMIN ONLY
+===================================================== */
+
+async function deleteOfferImage(req, res) {
+
+    const client = await pool.connect();
+
+    try {
+
+        const { id, imageId } = req.params;
+
+        await client.query("BEGIN");
+
+        // 1. Vérifier l'image et verrouiller l'offre
+        const imageResult = await client.query(
+            `
+            SELECT
+                oi.id,
+                oi.cloudinary_public_id,
+                oi.resource_type,
+                oi.is_main
+            FROM offer_images oi
+            INNER JOIN offers o
+                ON o.id = oi.offer_id
+            WHERE oi.id = $1
+              AND oi.offer_id = $2
+            FOR UPDATE OF o
+            `,
+            [imageId, id]
+        );
+
+        if (imageResult.rows.length === 0) {
+
+            await client.query("ROLLBACK");
+
+            return res.status(404).json({
+                success: false,
+                message: "Image introuvable."
+            });
+
+        }
+
+        const image = imageResult.rows[0];
+
+        // 2. Vérifier qu'il reste au moins une image
+        const countResult = await client.query(
+            `
+            SELECT COUNT(*)::int AS total
+            FROM offer_images
+            WHERE offer_id = $1
+            `,
+            [id]
+        );
+
+        if (countResult.rows[0].total <= 1) {
+
+            await client.query("ROLLBACK");
+
+            return res.status(400).json({
+                success: false,
+                message: "Une offre doit conserver au moins une image."
+            });
+
+        }
+
+        // 3. Supprimer l'image de PostgreSQL
+        await client.query(
+            `
+            DELETE FROM offer_images
+            WHERE id = $1
+              AND offer_id = $2
+            `,
+            [imageId, id]
+        );
+
+        // 4. Si l'image supprimée était principale,
+        // choisir une autre image comme principale
+        if (image.is_main) {
+
+            await client.query(
+                `
+                UPDATE offer_images
+                SET is_main = TRUE
+                WHERE id = (
+                    SELECT id
+                    FROM offer_images
+                    WHERE offer_id = $1
+                    ORDER BY sort_order ASC, id ASC
+                    LIMIT 1
+                )
+                `,
+                [id]
+            );
+
+        }
+
+        await client.query("COMMIT");
+
+        // 5. Supprimer l'image de Cloudinary après COMMIT
+        let cloudinaryDeleted = true;
+
+        if (image.cloudinary_public_id) {
+
+            try {
+
+                const result = await cloudinary.uploader.destroy(
+                    image.cloudinary_public_id,
+                    {
+                        resource_type: image.resource_type || "image",
+                        invalidate: true
+                    }
+                );
+
+                if (result.result !== "ok" &&
+                    result.result !== "not found") {
+
+                    cloudinaryDeleted = false;
+
+                }
+
+            } catch (cloudinaryError) {
+
+                cloudinaryDeleted = false;
+
+                console.error(
+                    "Cloudinary image deletion error:",
+                    cloudinaryError
+                );
+
+            }
+
+        }
+
+        return res.json({
+            success: true,
+            message: "Image supprimée avec succès.",
+            cloudinaryDeleted
+        });
+
+    } catch (error) {
+
+        try {
+            await client.query("ROLLBACK");
+        } catch (_) {}
+
+        console.error(
+            "DELETE OFFER IMAGE ERROR:",
+            error
+        );
+
+        return res.status(500).json({
+            success: false,
+            message: "Erreur lors de la suppression de l'image."
+        });
+
+    } finally {
 
         client.release();
 

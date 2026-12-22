@@ -66,6 +66,7 @@ router.get(
 
 router.post(
     "/",
+    requireAdmin,
     upload.array("images", 8),
     createOffer
 );
