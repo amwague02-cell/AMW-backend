@@ -372,6 +372,7 @@ const primaryCategory = selectedCategories[0];
    Save Cloudinary AI images without uploading them again
 ===================================================== */
 
+
 async function createAIOffer(req, res) {
 
     const client = await pool.connect();
@@ -379,33 +380,34 @@ async function createAIOffer(req, res) {
     try {
 
         const {
-    productName,
-    category,
-    categories,
-    description,
-    oldPrice,
-    discount,
-    newPrice,
-    wholesalePrice,
-    quantity,
-    status,
-    aiImages
-} = req.body;
+            productName,
+            categories,
+            description,
+            oldPrice,
+            discount,
+            newPrice,
+            wholesalePrice,
+            quantity,
+            status,
+            aiImages
+        } = req.body;
 
-let selectedCategories;
+        // Lire et vérifier les catégories
+        let selectedCategories;
 
-try {
-    selectedCategories = parseCategories(categories, category);
-} catch (error) {
-    return res.status(400).json({
-        success: false,
-        message: error.message
-    });
-}
+        try {
+            selectedCategories = parseCategories(categories);
+        } catch (error) {
+            return res.status(400).json({
+                success: false,
+                message: error.message
+            });
+        }
 
-const primaryCategory = selectedCategories[0];
+        // Première catégorie = catégorie principale
+        const primaryCategory = selectedCategories[0];
 
-        if (!productName || !description || !newPrice || Number(newPrice) <= 0) {
+        if (!productName || !primaryCategory || !description || !newPrice || Number(newPrice) <= 0) {
             return res.status(400).json({
                 success: false,
                 message: "Informations obligatoires manquantes."
@@ -414,6 +416,7 @@ const primaryCategory = selectedCategories[0];
 
         // Lire les images IA
         let parsedAIImages = [];
+
 
         try {
             parsedAIImages = aiImages ? JSON.parse(aiImages) : [];
@@ -737,15 +740,6 @@ async function getOffers(req, res) {
                 ) AS categories,
 
                 COALESCE(
-                    (
-                        SELECT json_agg(oc.category ORDER BY oc.category)
-                        FROM offer_categories oc
-                        WHERE oc.offer_id = o.id
-                    ),
-                    '[]'::json
-                ) AS categories,
-
-                COALESCE(
                     json_agg(
                         json_build_object(
                             'id', oi.id,
@@ -819,6 +813,15 @@ async function getOfferById(req, res) {
                 o.quantity,
                 o.status,
                 o.created_at,
+
+                COALESCE(
+                    (
+                        SELECT json_agg(oc.category ORDER BY oc.category)
+                        FROM offer_categories oc
+                        WHERE oc.offer_id = o.id
+                    ),
+                    '[]'::json
+                ) AS categories,
 
                 COALESCE(
                     json_agg(
