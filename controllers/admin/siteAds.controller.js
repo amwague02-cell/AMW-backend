@@ -221,8 +221,13 @@ exports.createAd = async (req, res) => {
                 Number(height) || 108,
                 Number(display_order) || 0,
                 is_active !== "false",
-                starts_at || null,
-                ends_at || null,
+                starts_at !== undefined
+                    ? (starts_at || null)
+                    : oldAd.starts_at,
+
+                ends_at !== undefined
+                    ? (ends_at || null)
+                    : oldAd.ends_at,
                 uploadResult.public_id
             ]
         );
@@ -382,8 +387,13 @@ exports.updateAd = async (req, res) => {
                 is_active !== undefined
                     ? is_active === "true" || is_active === true
                     : oldAd.is_active,
-                starts_at || null,
-                ends_at || null,
+                starts_at !== undefined
+                    ? (starts_at || null)
+                    : oldAd.starts_at,
+
+                ends_at !== undefined
+                    ? (ends_at || null)
+                    : oldAd.ends_at,
                 publicId,
                 id
             ]
