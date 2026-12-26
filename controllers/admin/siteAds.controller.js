@@ -36,28 +36,31 @@ async function uploadToCloudinary(file) {
 /* =========================================================
    GET ALL ADS — ADMIN
 ========================================================= */
-
 exports.getAllAds = async (req, res) => {
 
     try {
 
         const result = await pool.query(`
             SELECT
-                id,
-                title,
-                image_url,
-                link_url,
-                width,
-                height,
-                display_order,
-                is_active,
-                starts_at,
-                ends_at,
-                cloudinary_public_id,
-                created_at,
-                updated_at
-            FROM site_ads
-            ORDER BY display_order ASC, created_at DESC
+                sa.id,
+                sa.title,
+                sa.product_id,
+                o.product_name,
+                sa.image_url,
+                sa.link_url,
+                sa.width,
+                sa.height,
+                sa.display_order,
+                sa.is_active,
+                sa.starts_at,
+                sa.ends_at,
+                sa.cloudinary_public_id,
+                sa.created_at,
+                sa.updated_at
+            FROM site_ads sa
+            LEFT JOIN offers o
+                ON o.id = sa.product_id
+            ORDER BY sa.display_order ASC, sa.created_at DESC
         `);
 
         res.json(result.rows);
@@ -72,7 +75,6 @@ exports.getAllAds = async (req, res) => {
     }
 };
 
-
 /* =========================================================
    GET ACTIVE ADS — PUBLIC
 ========================================================= */
@@ -85,6 +87,7 @@ exports.getActiveAds = async (req, res) => {
             SELECT
                 id,
                 title,
+                product_id,
                 image_url,
                 link_url,
                 width,
@@ -128,6 +131,7 @@ exports.createAd = async (req, res) => {
         const {
             title,
             link_url,
+            product_id,
             width,
             height,
             display_order,
@@ -152,6 +156,37 @@ exports.createAd = async (req, res) => {
             });
         }
 
+        const selectedProductId =
+            product_id ? Number(product_id) : null;
+
+        /* VALIDATE PRODUCT ID */
+
+        if (
+            selectedProductId !== null &&
+            (!Number.isInteger(selectedProductId) ||
+            selectedProductId <= 0)
+        ) {
+            return res.status(400).json({
+                message: "Produit invalide."
+            });
+        }
+
+        /* CHECK PRODUCT EXISTS */
+
+        if (selectedProductId !== null) {
+
+            const productCheck = await pool.query(
+                `SELECT id FROM offers WHERE id = $1`,
+                [selectedProductId]
+            );
+
+            if (!productCheck.rows.length) {
+                return res.status(404).json({
+                    message: "Produit introuvable."
+                });
+            }
+        }
+
 
         const uploadResult =
             await uploadToCloudinary(req.file);
@@ -161,6 +196,7 @@ exports.createAd = async (req, res) => {
             `
             INSERT INTO site_ads (
                 title,
+                product_id,
                 image_url,
                 link_url,
                 width,
@@ -172,12 +208,13 @@ exports.createAd = async (req, res) => {
                 cloudinary_public_id
             )
             VALUES (
-                $1,$2,$3,$4,$5,$6,$7,$8,$9,$10
+                $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11
             )
             RETURNING *
             `,
             [
                 title.trim(),
+                selectedProductId,
                 uploadResult.secure_url,
                 link_url || null,
                 Number(width) || 170,
@@ -217,6 +254,7 @@ exports.updateAd = async (req, res) => {
         const {
             title,
             link_url,
+            product_id,
             width,
             height,
             display_order,
@@ -243,8 +281,38 @@ exports.updateAd = async (req, res) => {
             });
         }
 
-
         const oldAd = oldResult.rows[0];
+
+        const selectedProductId =
+            product_id !== undefined
+                ? (product_id ? Number(product_id) : null)
+                : oldAd.product_id;
+
+        if (
+            selectedProductId !== null &&
+            (!Number.isInteger(selectedProductId) ||
+            selectedProductId <= 0)
+        ) {
+            return res.status(400).json({
+                message: "Produit invalide."
+            });
+        }
+
+        /* CHECK PRODUCT EXISTS */
+
+        if (selectedProductId !== null) {
+
+            const productCheck = await pool.query(
+                `SELECT id FROM offers WHERE id = $1`,
+                [selectedProductId]
+            );
+
+            if (!productCheck.rows.length) {
+                return res.status(404).json({
+                    message: "Produit introuvable."
+                });
+            }
+        }
 
         let imageUrl = oldAd.image_url;
         let publicId = oldAd.cloudinary_public_id;
@@ -287,27 +355,33 @@ exports.updateAd = async (req, res) => {
             UPDATE site_ads
             SET
                 title = $1,
-                image_url = $2,
-                link_url = $3,
-                width = $4,
-                height = $5,
-                display_order = $6,
-                is_active = $7,
-                starts_at = $8,
-                ends_at = $9,
-                cloudinary_public_id = $10,
+                product_id = $2,
+                image_url = $3,
+                link_url = $4,
+                width = $5,
+                height = $6,
+                display_order = $7,
+                is_active = $8,
+                starts_at = $9,
+                ends_at = $10,
+                cloudinary_public_id = $11,
                 updated_at = NOW()
-            WHERE id = $11
+            WHERE id = $12
             RETURNING *
             `,
             [
                 title?.trim() || oldAd.title,
+                selectedProductId,
                 imageUrl,
-                link_url || null,
+                link_url !== undefined
+                    ? (link_url || null)
+                    : oldAd.link_url,
                 Number(width) || oldAd.width,
                 Number(height) || oldAd.height,
                 Number(display_order) || oldAd.display_order,
-                is_active !== "false",
+                is_active !== undefined
+                    ? is_active === "true" || is_active === true
+                    : oldAd.is_active,
                 starts_at || null,
                 ends_at || null,
                 publicId,
