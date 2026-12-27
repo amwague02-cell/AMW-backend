@@ -490,22 +490,22 @@ async function createAIOffer(req, res) {
         const offerResult = await client.query(
             `
             INSERT INTO offers (
-                reference,
-                product_name,
-                category,
-                description,
-                old_price,
-                discount,
-                new_price,
-                wholesale_price,
-                quantity,
-                status
-            )
-            VALUES (
-                'TEMP',
-                $1, $2, $3, $4, $5, $6, $7, $8, $9
-            )
-            RETURNING id
+    reference,
+    product_name,
+    category,
+    description,
+    old_price,
+    discount,
+    new_price,
+    wholesale_price,
+    quantity,
+    status
+)
+VALUES (
+    'TEMP',
+    $1, $2, $3, $4, $5, $6, $7, $8, $9
+)
+RETURNING id
             `,
             [
                 productName,

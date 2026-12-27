@@ -75,7 +75,7 @@ app.use(
             "http://127.0.0.1:5500",
             "https://amwdiver.com",
             "https://www.amwdiver.com",
-            "https://amwdiveers.netlify.app"
+            "https://amwdiveers.netlify.app",
         ],
         credentials: true
     })
