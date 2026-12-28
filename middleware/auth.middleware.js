@@ -88,9 +88,6 @@ module.exports = {
     requireUser
 };
 
-"use strict";
-
-const jwt = require("jsonwebtoken");
 
 function authenticate(req, res, next) {
 
