@@ -1611,7 +1611,8 @@ async function deleteOfferImage(req, res) {
 }
 
 /* =====================================================
-   GET TOTAL OFFERS COUNT — ADMIN
+   GET OFFERS STATISTICS — ADMIN
+   DIRECTLY FROM POSTGRESQL DATABASE
 ===================================================== */
 
 async function getOffersCount(req, res) {
@@ -1619,33 +1620,61 @@ async function getOffersCount(req, res) {
     try {
 
         const result = await pool.query(`
-            SELECT COUNT(*) AS total
+
+            SELECT
+
+                /* جميع العروض النشطة التي لديها مخزون */
+                COUNT(*) FILTER (
+                    WHERE status = 'active'
+                    AND quantity > 0
+                ) AS active_offers,
+
+                /* مجموع المخزون المتاح للعروض النشطة */
+                COALESCE(
+                    SUM(quantity) FILTER (
+                        WHERE status = 'active'
+                        AND quantity > 0
+                    ),
+                    0
+                ) AS total_stock
+
             FROM offers
+
         `);
 
-        return res.json({
+        return res.status(200).json({
 
             success: true,
 
-            total: Number(result.rows[0].total)
+            activeOffers: Number(
+                result.rows[0].active_offers
+            ),
+
+            totalStock: Number(
+                result.rows[0].total_stock
+            )
 
         });
 
     } catch (error) {
 
-        console.error("Get offers count error:", error);
+        console.error(
+            "Get offers statistics error:",
+            error
+        );
 
         return res.status(500).json({
 
             success: false,
 
-            message: "Erreur lors du comptage des offres."
+            message: "Erreur lors du chargement des statistiques."
 
         });
 
     }
 
 }
+
 
 
 
