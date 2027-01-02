@@ -1623,13 +1623,16 @@ async function getOffersCount(req, res) {
 
             SELECT
 
-                /* جميع العروض النشطة التي لديها مخزون */
+                /* جميع العروض */
+                COUNT(*) AS total,
+
+                /* العروض النشطة التي لديها مخزون */
                 COUNT(*) FILTER (
                     WHERE status = 'active'
                     AND quantity > 0
                 ) AS active_offers,
 
-                /* مجموع المخزون المتاح للعروض النشطة */
+                /* مجموع المخزون المتاح */
                 COALESCE(
                     SUM(quantity) FILTER (
                         WHERE status = 'active'
@@ -1646,13 +1649,11 @@ async function getOffersCount(req, res) {
 
             success: true,
 
-            activeOffers: Number(
-                result.rows[0].active_offers
-            ),
+            total: Number(result.rows[0].total),
 
-            totalStock: Number(
-                result.rows[0].total_stock
-            )
+            activeOffers: Number(result.rows[0].active_offers),
+
+            totalStock: Number(result.rows[0].total_stock)
 
         });
 
@@ -1674,6 +1675,7 @@ async function getOffersCount(req, res) {
     }
 
 }
+
 
 
 
