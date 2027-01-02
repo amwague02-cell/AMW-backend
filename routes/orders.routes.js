@@ -3,6 +3,76 @@ const router = express.Router();
 
 const pool = require("../config/db");
 
+const nodemailer = require("nodemailer");
+
+/* =========================================
+   EMAIL CONFIGURATION
+========================================= */
+
+const transporter = nodemailer.createTransport({
+    host: process.env.SMTP_HOST,
+    port: Number(process.env.SMTP_PORT || 465),
+    secure: true,
+
+    auth: {
+        user: process.env.SMTP_USER,
+        pass: process.env.SMTP_PASS
+    }
+});
+
+
+/* =========================================
+   SEND NEW ORDER NOTIFICATION
+========================================= */
+
+async function sendNewOrderNotification(order, cart) {
+
+    const productsList = cart.map(item => {
+        return `
+            ${item.product_name}
+            Quantité : ${item.quantity}
+            Prix unitaire : ${Number(item.new_price).toLocaleString("fr-FR")} FCFA
+        `;
+    }).join("\n\n");
+
+    await transporter.sendMail({
+
+        from: `"A.M.W Divers Sénégal" <${process.env.SMTP_USER}>`,
+
+        to: "a.m.wague02@gmail.com",
+
+        subject: `Nouvelle commande reçue - ${order.reference}`,
+
+        text: `
+NOUVELLE COMMANDE A.M.W
+
+Référence : ${order.reference}
+
+CLIENT
+Nom : ${order.first_name} ${order.last_name}
+Téléphone : ${order.phone}
+Email : ${order.email || "Non renseigné"}
+
+LIVRAISON
+Mode : ${order.delivery_method}
+Adresse : ${order.address || "Retrait en magasin"}
+Ville : ${order.city || "Non renseignée"}
+Quartier : ${order.district || "Non renseigné"}
+
+PAIEMENT
+Mode : ${order.payment_method}
+
+PRODUITS
+${productsList}
+
+MONTANT TOTAL
+${Number(order.total).toLocaleString("fr-FR")} FCFA
+
+Statut : ${order.status}
+        `
+    });
+}
+
 const jwt = require("jsonwebtoken");
 
 function authenticateToken(req, res, next) {
@@ -456,12 +526,39 @@ router.post(
 
             }
 
-            // AJOUTER CETTE LIGNE
+            /* =========================================
+            COMMIT TRANSACTION
+            ========================================= */
+
             await client.query("COMMIT");
 
+
             /* =========================================
-               RESPONSE
-            ========================================== */
+            SEND EMAIL NOTIFICATION
+            ========================================= */
+
+            try {
+
+                await sendNewOrderNotification(order, cart);
+
+                console.log(
+                    "NEW ORDER EMAIL SENT:",
+                    order.reference
+                );
+
+            } catch (emailError) {
+
+                console.error(
+                    "NEW ORDER EMAIL ERROR:",
+                    emailError
+                );
+
+            }
+
+
+            /* =========================================
+            RESPONSE
+            ========================================= */
 
             res.status(201).json({
 
