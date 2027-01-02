@@ -17,7 +17,8 @@ const {
     updateOffer,
     deleteOffer,
     deleteOfferImage,
-    getOffersCount
+    getOffersCount,
+    getOfferCategories
 } = require("../controllers/offers.controller");
 
 const multer = require("multer");
@@ -104,6 +105,12 @@ router.get(
     "/admin/count",
     requireAdmin,
     getOffersCount
+);
+
+router.get(
+    "/admin/categories",
+    requireAdmin,
+    getOfferCategories
 );
 
 /* =====================================================

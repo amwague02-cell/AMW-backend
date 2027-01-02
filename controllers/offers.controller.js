@@ -1677,6 +1677,48 @@ async function getOffersCount(req, res) {
 }
 
 
+/* =========================================================
+   GET ALL OFFER CATEGORIES
+========================================================= */
+
+async function getOfferCategories(req, res) {
+
+    try {
+
+        const result = await pool.query(`
+            SELECT DISTINCT category
+            FROM (
+                SELECT TRIM(category) AS category
+                FROM offers
+                WHERE category IS NOT NULL
+                AND TRIM(category) <> ''
+
+                UNION
+
+                SELECT TRIM(category) AS category
+                FROM offer_categories
+                WHERE category IS NOT NULL
+                AND TRIM(category) <> ''
+            ) AS all_categories
+            ORDER BY category ASC
+        `);
+
+        return res.status(200).json({
+            success: true,
+            categories: result.rows.map(row => row.category)
+        });
+
+    } catch (error) {
+
+        console.error("GET OFFER CATEGORIES ERROR:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Impossible de charger les catégories."
+        });
+
+    }
+}
 
 
 
@@ -1689,5 +1731,6 @@ module.exports = {
     updateOffer,
     deleteOffer,
     deleteOfferImage,
-    getOffersCount
+    getOffersCount,
+    getOfferCategories
 };
