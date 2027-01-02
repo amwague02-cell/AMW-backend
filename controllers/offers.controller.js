@@ -636,39 +636,86 @@ RETURNING id
 
 async function getOffers(req, res) {
     try {
-        const page = Math.max(
-            1,
-            parseInt(req.query.page, 10) || 1
-        );
 
-        const limit = Math.max(
-            1,
-            parseInt(req.query.limit, 10) || 1000000
-        );
+        // =========================================
+        // 1. PAGINATION
+        // =========================================
+
+        const parsedPage = parseInt(req.query.page, 10);
+        const parsedLimit = parseInt(req.query.limit, 10);
+
+        const page = Number.isInteger(parsedPage) && parsedPage > 0
+            ? parsedPage
+            : 1;
+
+        // Valeur par défaut : 20 offres
+        const requestedLimit =
+            Number.isInteger(parsedLimit) && parsedLimit > 0
+                ? parsedLimit
+                : 20;
+
+        // Maximum autorisé : 100 offres par requête
+        const limit = Math.min(requestedLimit, 100);
 
         const offset = (page - 1) * limit;
 
+
+        // =========================================
+        // 2. FILTRES
+        // =========================================
+
         const search = String(req.query.search || "").trim();
+
         const category = String(req.query.category || "").trim();
+
         const sort = String(req.query.sort || "newest");
 
+
+        // =========================================
+        // 3. TRI SÉCURISÉ
+        // =========================================
+
         const allowedSorts = {
-            newest: "o.created_at DESC, o.id DESC",
-            "price-low": "o.new_price ASC, o.id DESC",
-            "price-high": "o.new_price DESC, o.id DESC",
-            discount: "o.discount DESC NULLS LAST, o.created_at DESC, o.id DESC"
+
+            newest:
+                "o.created_at DESC, o.id DESC",
+
+            oldest:
+                "o.created_at ASC, o.id ASC",
+
+            "price-low":
+                "o.new_price ASC, o.id DESC",
+
+            "price-high":
+                "o.new_price DESC, o.id DESC",
+
+            discount:
+                "o.discount DESC NULLS LAST, o.created_at DESC, o.id DESC"
+
         };
 
-        const orderBy = allowedSorts[sort] || allowedSorts.newest;
+        const orderBy =
+            allowedSorts[sort] || allowedSorts.newest;
+
+
+        // =========================================
+        // 4. CONDITIONS SQL
+        // =========================================
 
         const conditions = [
+
             "o.status = 'active'",
+
             "o.quantity > 0"
+
         ];
 
         const params = [];
 
+
+        // Filtre par catégorie
         if (category && category !== "all") {
+
             params.push(category);
 
             conditions.push(`
@@ -679,44 +726,70 @@ async function getOffers(req, res) {
                     AND oc.category = $${params.length}
                 )
             `);
+
         }
 
+
+        // Recherche
         if (search) {
+
             params.push(`%${search}%`);
+
             const index = params.length;
 
             conditions.push(`
                 (
                     o.product_name ILIKE $${index}
+
+                    OR o.reference ILIKE $${index}
+
+                    OR o.description ILIKE $${index}
+
                     OR EXISTS (
                         SELECT 1
                         FROM offer_categories oc
                         WHERE oc.offer_id = o.id
                         AND oc.category ILIKE $${index}
                     )
-                    OR o.description ILIKE $${index}
                 )
             `);
+
         }
+
 
         const whereClause = conditions.join(" AND ");
 
-        // Nombre total des résultats correspondant aux filtres
+
+        // =========================================
+        // 5. NOMBRE TOTAL DES RÉSULTATS
+        // =========================================
+
         const countResult = await pool.query(
+
             `
             SELECT COUNT(*) AS total
+
             FROM offers o
+
             WHERE ${whereClause}
             `,
+
             params
+
         );
 
         const total = Number(countResult.rows[0].total);
 
-        // Charger uniquement la page demandée
+
+        // =========================================
+        // 6. CHARGER UNIQUEMENT LA PAGE DEMANDÉE
+        // =========================================
+
         const result = await pool.query(
+
             `
             SELECT
+
                 o.id,
                 o.reference,
                 o.product_name,
@@ -732,8 +805,12 @@ async function getOffers(req, res) {
 
                 COALESCE(
                     (
-                        SELECT json_agg(oc.category ORDER BY oc.category)
+                        SELECT json_agg(
+                            oc.category ORDER BY oc.category
+                        )
+
                         FROM offer_categories oc
+
                         WHERE oc.offer_id = o.id
                     ),
                     '[]'::json
@@ -741,15 +818,22 @@ async function getOffers(req, res) {
 
                 COALESCE(
                     json_agg(
+
                         json_build_object(
+
                             'id', oi.id,
                             'image_url', oi.image_url,
                             'is_main', oi.is_main,
                             'sort_order', oi.sort_order
+
                         )
+
                         ORDER BY oi.sort_order ASC
+
                     ) FILTER (WHERE oi.id IS NOT NULL),
+
                     '[]'::json
+
                 ) AS images
 
             FROM offers o
@@ -764,31 +848,72 @@ async function getOffers(req, res) {
             ORDER BY ${orderBy}
 
             LIMIT $${params.length + 1}
+
             OFFSET $${params.length + 2}
+
             `,
-            [...params, limit, offset]
+
+            [
+                ...params,
+                limit,
+                offset
+            ]
+
         );
+
+
+        // =========================================
+        // 7. INFORMATIONS DE PAGINATION
+        // =========================================
+
+        const hasMore = offset + result.rows.length < total;
+
+
+        // =========================================
+        // 8. RÉPONSE
+        // =========================================
 
         res.set("Cache-Control", "no-store");
 
-        return res.json({
+        return res.status(200).json({
+
             success: true,
+
             offers: result.rows,
+
             pagination: {
+
                 page,
+
                 limit,
+
                 total,
-                hasMore: offset + result.rows.length < total
+
+                hasMore,
+
+                nextPage: hasMore ? page + 1 : null
+
             }
+
         });
+
 
     } catch (error) {
-        console.error("Get offers error:", error);
+
+        console.error(
+            "Get offers error:",
+            error
+        );
 
         return res.status(500).json({
+
             success: false,
-            message: "Erreur lors du chargement des offres."
+
+            message:
+                "Erreur lors du chargement des offres."
+
         });
+
     }
 }
 
