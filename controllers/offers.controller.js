@@ -1610,6 +1610,43 @@ async function deleteOfferImage(req, res) {
 
 }
 
+/* =====================================================
+   GET TOTAL OFFERS COUNT — ADMIN
+===================================================== */
+
+async function getOffersCount(req, res) {
+
+    try {
+
+        const result = await pool.query(`
+            SELECT COUNT(*) AS total
+            FROM offers
+        `);
+
+        return res.json({
+
+            success: true,
+
+            total: Number(result.rows[0].total)
+
+        });
+
+    } catch (error) {
+
+        console.error("Get offers count error:", error);
+
+        return res.status(500).json({
+
+            success: false,
+
+            message: "Erreur lors du comptage des offres."
+
+        });
+
+    }
+
+}
+
 
 
 module.exports = {
@@ -1620,5 +1657,6 @@ module.exports = {
     getCategories,
     updateOffer,
     deleteOffer,
-    deleteOfferImage
+    deleteOfferImage,
+    getOffersCount
 };

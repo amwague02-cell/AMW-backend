@@ -16,7 +16,8 @@ const {
     getCategories,
     updateOffer,
     deleteOffer,
-    deleteOfferImage
+    deleteOfferImage,
+    getOffersCount
 } = require("../controllers/offers.controller");
 
 const multer = require("multer");
@@ -92,6 +93,17 @@ router.post(
 router.post(
     "/image-search-alerts",
     createImageSearchAlert
+);
+
+
+/* =====================================================
+   GET TOTAL OFFERS COUNT — ADMIN ONLY
+===================================================== */
+
+router.get(
+    "/admin/count",
+    requireAdmin,
+    getOffersCount
 );
 
 /* =====================================================
