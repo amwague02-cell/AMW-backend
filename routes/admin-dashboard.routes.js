@@ -62,6 +62,11 @@ router.get(
                             FROM orders
                             WHERE status != 'cancelled'
                         ) AS revenue
+
+                        (
+                            SELECT COUNT(DISTINCT visitor_id)
+                            FROM site_visits
+                        ) AS total_visitors,
                 `);
 
 
@@ -202,7 +207,10 @@ router.get(
                         ordersList,
 
                     usersList:
-                        usersList
+                        usersList,
+
+                    visitors:
+                        Number(stats.total_visitors || 0),
 
                 }
 

@@ -59,6 +59,25 @@ exports.getDashboardActivity = async (req, res) => {
                         DATE(created_at)
 
                 )
+                    
+                daily_visits AS (
+
+                    SELECT
+                        DATE(visited_at) AS date,
+
+                        COUNT(*) AS visits,
+
+                        COUNT(DISTINCT visitor_id) AS unique_visitors
+
+                    FROM site_visits
+
+                    WHERE visited_at >=
+                        CURRENT_DATE -
+                        ($1 - 1) * INTERVAL '1 day'
+
+                    GROUP BY DATE(visited_at)
+
+                )
 
                 SELECT
 
@@ -72,13 +91,26 @@ exports.getDashboardActivity = async (req, res) => {
                     COALESCE(
                         daily_orders.revenue,
                         0
-                    ) AS revenue
+                    ) AS revenue,
+
+                    COALESCE(
+                        daily_visits.visits,
+                        0
+                    ) AS visits,
+
+                    COALESCE(
+                        daily_visits.unique_visitors,
+                        0
+                    ) AS unique_visitors
 
                 FROM dates
 
                 LEFT JOIN daily_orders
                     ON daily_orders.date =
-                       dates.date
+                       dates.date,
+
+                LEFT JOIN daily_visits
+                    ON daily_visits.date = dates.date
 
                 ORDER BY
                     dates.date ASC
@@ -105,7 +137,12 @@ exports.getDashboardActivity = async (req, res) => {
                     revenue:
                         Number(
                             row.revenue || 0
-                        )
+                        ),
+
+                    visits: Number(row.visits || 0),
+
+                    unique_visitors:
+                        Number(row.unique_visitors || 0)
 
                 }))
 

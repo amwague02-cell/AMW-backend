@@ -31,6 +31,9 @@ const ordersRoutes =
 const adminDashboardRoutes =
     require("./routes/admin-dashboard.routes");
 
+const visitsRoutes =
+    require("./routes/visits.routes");
+
 const adminOrdersRoutes =
     require("./routes/admin-orders.routes");
 
@@ -170,6 +173,11 @@ app.use(
 app.use(
     "/api/cart", 
     cartRoutes
+);
+
+app.use(
+    "/api/visits",
+    visitsRoutes
 );
 
 app.use(

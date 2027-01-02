@@ -15,8 +15,8 @@ const transporter = nodemailer.createTransport({
     secure: true,
 
     auth: {
-        user: process.env.SMTP_USER,
-        pass: process.env.SMTP_PASS
+        user: process.env.EMAIL_USER,
+        pass: process.env.EMAIL_PASSWORD
     }
 });
 
@@ -37,7 +37,7 @@ async function sendNewOrderNotification(order, cart) {
 
     await transporter.sendMail({
 
-        from: `"A.M.W Divers Sénégal" <${process.env.SMTP_USER}>`,
+        from: `"A.M.W Divers Sénégal" <${process.env.EMAIL_USER}>`,
 
         to: "a.m.wague02@gmail.com",
 
